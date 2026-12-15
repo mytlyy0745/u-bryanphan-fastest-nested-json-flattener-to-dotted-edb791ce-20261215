@@ -4,7 +4,10 @@
 // a column with the same nested path, empty objects name no column); the
 // names are sorted with JS default sort() (UTF-16 order) and the map is
 // rewritten to final positions. Pass 2 fills one reused fields array per
-// row (only touched slots are reset), joins it, and appends to a rope
+// row (only touched slots are reset); sparse rows (touched*3 < columns)
+// are built from the sorted touched positions plus slices of one comma
+// run instead of joining every empty slot, dense rows join the array.
+// Rows append to a rope
 // string written out in a single writeFileSync. Arrays stay compact
 // JSON.stringify text; null/missing are empty; a field is quoted exactly
 // when it holds a comma, quote, LF or CR, inner quotes doubled; every line
@@ -51,10 +54,24 @@ function fill(obj, prefix) {
     }
   }
 }
+const COMMA = ','.repeat(ncols);
+const parts = [];
 let out = header.join(',') + '\n';
 for (let r = 0; r < rows.length; r++) {
   fill(rows[r], '');
-  out += fields.join(',') + '\n';
+  if (touched.length * 3 < ncols) {
+    if (touched.length <= 32) { for (let j = 1; j < touched.length; j++) { const v = touched[j]; let q = j - 1; while (q >= 0 && touched[q] > v) { touched[q + 1] = touched[q]; q--; } touched[q + 1] = v; } }
+    else touched.sort((x, y) => x - y);
+    let cursor = 0;
+    for (let j = 0; j < touched.length; j++) {
+      const p = touched[j];
+      parts.push(COMMA.slice(0, p - cursor + (j ? 1 : 0)), fields[p]);
+      cursor = p + 1;
+    }
+    parts.push(COMMA.slice(0, ncols - cursor - (touched.length ? 0 : 1)), '\n');
+    out += parts.join('');
+    parts.length = 0;
+  } else out += fields.join(',') + '\n';
   for (let j = 0; j < touched.length; j++) fields[touched[j]] = '';
   touched.length = 0;
 }
